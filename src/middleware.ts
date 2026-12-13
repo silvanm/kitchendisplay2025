@@ -11,7 +11,7 @@ const ALLOWED_IPS = (process.env.ALLOWED_IPS ?? '')
   .map(ip => ip.trim())
   .filter(Boolean);
 const ENFORCE = process.env.IP_ALLOWLIST_ENFORCE === 'true';
-const TRUSTED_PROXY_HOPS = Number(process.env.TRUSTED_PROXY_HOPS ?? '1');
+const TRUSTED_PROXY_HOPS = Number(process.env.TRUSTED_PROXY_HOPS ?? '2');
 
 function clientIp(request: NextRequest): string | null {
   const entries = (request.headers.get('x-forwarded-for') ?? '')

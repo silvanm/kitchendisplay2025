@@ -6,9 +6,10 @@ env:
   - variable: ALLOWED_IPS
     value: "157.143.127.205"
   - variable: IP_ALLOWLIST_ENFORCE
-    value: "false"
+    value: "true"
+  # X-Forwarded-For on App Hosting: <forged...>, <client>, <load balancer>, <Google front end>
   - variable: TRUSTED_PROXY_HOPS
-    value: "1"
+    value: "2"
 
   # Non-sensitive plaintext variables
   - variable: NETATMO_DEVICE_ID
