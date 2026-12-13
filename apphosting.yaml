@@ -2,6 +2,14 @@
 
 # Firebase App Hosting configuration
 env:
+  # IP allowlist (src/middleware.ts): only the home network may open the display
+  - variable: ALLOWED_IPS
+    value: "157.143.127.205"
+  - variable: IP_ALLOWLIST_ENFORCE
+    value: "false"
+  - variable: TRUSTED_PROXY_HOPS
+    value: "1"
+
   # Non-sensitive plaintext variables
   - variable: NETATMO_DEVICE_ID
     value: "70:ee:50:01:f4:e6"
