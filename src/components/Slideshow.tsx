@@ -1,7 +1,26 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
+
+// Photo URLs are signed and expire (24h by default), so the list is fetched
+// again regularly while the display keeps running.
+const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
+
+// A signed URL changes with every signature; the path identifies the photo.
+const photoKey = (url: string) => url.split('?')[0];
+
+async function fetchPhotoUrls(): Promise<string[]> {
+  const response = await fetch('/api/photos', { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error('Failed to fetch photos');
+  }
+  const data = await response.json();
+  if (!Array.isArray(data) || data.length === 0) {
+    throw new Error('No images found');
+  }
+  return data;
+}
 
 export default function Slideshow() {
   const [imageUrls, setImageUrls] = useState<string[]>([]);
@@ -9,21 +28,16 @@ export default function Slideshow() {
   const [nextImageIndex, setNextImageIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [loadedImages, setLoadedImages] = useState<Set<number>>(new Set());
+  const [loadedImages, setLoadedImages] = useState<Set<string>>(new Set());
   const [showNextImage, setShowNextImage] = useState(false);
   const [nextImageOpacity, setNextImageOpacity] = useState(0);
+  // A refreshed list waits here and is applied between two transitions.
+  const pendingUrlsRef = useRef<string[] | null>(null);
 
   useEffect(() => {
     const fetchImages = async () => {
       try {
-        const response = await fetch('/api/photos');
-        if (!response.ok) {
-          throw new Error('Failed to fetch photos');
-        }
-        const data = await response.json();
-        if (!Array.isArray(data) || data.length === 0) {
-          throw new Error('No images found');
-        }
+        const data = await fetchPhotoUrls();
         setImageUrls(data);
         setNextImageIndex(data.length > 1 ? 1 : 0);
       } catch (err) {
@@ -35,47 +49,86 @@ export default function Slideshow() {
         setIsLoading(false);
       }
     };
-    
+
+    const refreshImages = async () => {
+      try {
+        pendingUrlsRef.current = await fetchPhotoUrls();
+      } catch (err) {
+        // Keep showing the current list; its URLs are still valid for a while.
+        console.error('Failed to refresh photos:', err);
+      }
+    };
+
     fetchImages();
+    const refreshInterval = setInterval(refreshImages, REFRESH_INTERVAL_MS);
+    return () => clearInterval(refreshInterval);
   }, []);
 
   // Preload current and next image
   useEffect(() => {
     if (imageUrls.length === 0) return;
 
-    const preloadImage = (index: number) => {
-      if (loadedImages.has(index)) return;
+    const preloadImage = (url: string) => {
+      if (loadedImages.has(url)) return;
 
       const img = new window.Image();
       img.onload = () => {
-        setLoadedImages(prev => new Set(prev).add(index));
+        setLoadedImages(prev => new Set(prev).add(url));
       };
-      img.src = imageUrls[index];
+      img.src = url;
     };
 
     // Load current image
-    preloadImage(currentImageIndex);
-    
+    preloadImage(imageUrls[currentImageIndex]);
+
     // Preload next image
     if (imageUrls.length > 1) {
-      preloadImage(nextImageIndex);
+      preloadImage(imageUrls[nextImageIndex]);
     }
   }, [currentImageIndex, nextImageIndex, imageUrls, loadedImages]);
 
   useEffect(() => {
-    if (imageUrls.length < 2) return;
+    if (imageUrls.length === 0) return;
+
+    const applyPendingUrls = (pending: string[]) => {
+      // Keep the photo on screen under its old (still valid) URL so it does not
+      // reload, and continue the slideshow from its position in the new list.
+      const currentUrl = imageUrls[currentImageIndex];
+      const newUrls = [...pending];
+      let newCurrentIndex = newUrls.findIndex(url => photoKey(url) === photoKey(currentUrl));
+      if (newCurrentIndex === -1) {
+        newCurrentIndex = 0;
+      } else {
+        newUrls[newCurrentIndex] = currentUrl;
+      }
+
+      setImageUrls(newUrls);
+      setCurrentImageIndex(newCurrentIndex);
+      setNextImageIndex(newUrls.length > 1 ? (newCurrentIndex + 1) % newUrls.length : newCurrentIndex);
+      setLoadedImages(prev => new Set([...prev].filter(url => newUrls.includes(url))));
+      setError(null);
+    };
 
     const interval = setInterval(() => {
+      const pending = pendingUrlsRef.current;
+      if (pending) {
+        pendingUrlsRef.current = null;
+        applyPendingUrls(pending);
+        return;
+      }
+
+      if (imageUrls.length < 2) return;
+
       // Only start transition if next image is loaded
-      if (loadedImages.has(nextImageIndex)) {
+      if (loadedImages.has(imageUrls[nextImageIndex])) {
         // Show next image with opacity 0
         setShowNextImage(true);
-        
+
         // Small delay to ensure the element is rendered before starting fade
         setTimeout(() => {
           setNextImageOpacity(1);
         }, 50);
-        
+
         setTimeout(() => {
           // Complete the transition
           setCurrentImageIndex(nextImageIndex);
@@ -87,7 +140,7 @@ export default function Slideshow() {
     }, 10000); // Change image every 10 seconds
 
     return () => clearInterval(interval);
-  }, [imageUrls.length, nextImageIndex, loadedImages]);
+  }, [imageUrls, currentImageIndex, nextImageIndex, loadedImages]);
 
   if (isLoading) {
     return (
@@ -107,8 +160,8 @@ export default function Slideshow() {
 
   const currentImageUrl = imageUrls[currentImageIndex];
   const nextImageUrl = imageUrls[nextImageIndex];
-  const isCurrentImageLoaded = loadedImages.has(currentImageIndex);
-  const isNextImageLoaded = loadedImages.has(nextImageIndex);
+  const isCurrentImageLoaded = loadedImages.has(currentImageUrl);
+  const isNextImageLoaded = loadedImages.has(nextImageUrl);
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-black">
@@ -117,7 +170,7 @@ export default function Slideshow() {
           Error: {error}. Displaying fallback images.
         </div>
       )}
-      
+
       {/* Loading indicator for current image */}
       {!isCurrentImageLoaded && (
         <div className="absolute inset-0 flex items-center justify-center bg-gray-900 z-20">
@@ -142,7 +195,7 @@ export default function Slideshow() {
 
       {/* Next image - crossfades in during transition */}
       {isNextImageLoaded && showNextImage && imageUrls.length > 1 && (
-        <div 
+        <div
           className="absolute inset-0 transition-opacity duration-1000 ease-in-out"
           style={{ opacity: nextImageOpacity }}
         >
