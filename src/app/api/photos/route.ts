@@ -27,7 +27,9 @@ async function fetchIdToken(audience: string): Promise<string | null> {
   }
 }
 
-export async function GET() {
+// With ?details=1 the entries are { url, takenAt } instead of plain URLs. Pages
+// loaded before that option existed keep getting the plain list.
+export async function GET(request: Request) {
   if (!GOOGLE_PHOTOS_SERVICE_URL) {
     return NextResponse.json({ error: 'Google Photos service URL not configured' }, { status: 500 });
   }
@@ -42,7 +44,11 @@ export async function GET() {
       console.warn('No ID token available; calling the Google Photos service unauthenticated.');
     }
 
-    const response = await fetch(GOOGLE_PHOTOS_SERVICE_URL, {
+    const serviceUrl = new URL(GOOGLE_PHOTOS_SERVICE_URL);
+    if (new URL(request.url).searchParams.get('details') === '1') {
+      serviceUrl.searchParams.set('details', '1');
+    }
+    const response = await fetch(serviceUrl, {
       headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
       // The service caches its signed URLs itself, so always ask it directly.
       cache: 'no-store',
@@ -54,8 +60,8 @@ export async function GET() {
       return NextResponse.json({ error: 'Failed to fetch photos', details: errorText }, { status: response.status });
     }
 
-    const photoUrls = await response.json();
-    return NextResponse.json(photoUrls);
+    const photos = await response.json();
+    return NextResponse.json(photos);
 
   } catch (error) {
     console.error('Error fetching photos:', error);

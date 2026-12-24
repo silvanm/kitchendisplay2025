@@ -10,8 +10,11 @@ const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 // A signed URL changes with every signature; the path identifies the photo.
 const photoKey = (url: string) => url.split('?')[0];
 
-async function fetchPhotoUrls(): Promise<string[]> {
-  const response = await fetch('/api/photos', { cache: 'no-store' });
+// Capture date (ISO local time) by photo key; photos without a date are missing.
+type CaptureDates = Record<string, string>;
+
+async function fetchPhotos(): Promise<{ urls: string[]; dates: CaptureDates }> {
+  const response = await fetch('/api/photos?details=1', { cache: 'no-store' });
   if (!response.ok) {
     throw new Error('Failed to fetch photos');
   }
@@ -19,11 +22,33 @@ async function fetchPhotoUrls(): Promise<string[]> {
   if (!Array.isArray(data) || data.length === 0) {
     throw new Error('No images found');
   }
-  return data;
+  // A photo service without the details option returns plain URLs.
+  const photos: { url: string; takenAt?: string | null }[] = data.map(entry =>
+    typeof entry === 'string' ? { url: entry } : entry
+  );
+  const dates: CaptureDates = {};
+  for (const { url, takenAt } of photos) {
+    if (takenAt) dates[photoKey(url)] = takenAt;
+  }
+  return { urls: photos.map(photo => photo.url), dates };
+}
+
+function CaptureDate({ takenAt }: { takenAt?: string }) {
+  const date = takenAt ? new Date(takenAt) : null;
+  if (!date || Number.isNaN(date.getTime())) return null;
+  return (
+    <div
+      className="absolute bottom-[1.6vh] right-[2vh] text-white/85"
+      style={{ fontSize: '2.8vh', textShadow: '0 0 0.8vh rgba(0,0,0,0.9), 0 0 0.3vh rgba(0,0,0,0.8)' }}
+    >
+      {date.toLocaleDateString('de-CH', { month: 'long', year: 'numeric' })}
+    </div>
+  );
 }
 
 export default function Slideshow() {
   const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const [captureDates, setCaptureDates] = useState<CaptureDates>({});
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [nextImageIndex, setNextImageIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -37,9 +62,10 @@ export default function Slideshow() {
   useEffect(() => {
     const fetchImages = async () => {
       try {
-        const data = await fetchPhotoUrls();
-        setImageUrls(data);
-        setNextImageIndex(data.length > 1 ? 1 : 0);
+        const { urls, dates } = await fetchPhotos();
+        setImageUrls(urls);
+        setCaptureDates(dates);
+        setNextImageIndex(urls.length > 1 ? 1 : 0);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'An unknown error occurred');
         // Fallback to sample images on error
@@ -52,7 +78,9 @@ export default function Slideshow() {
 
     const refreshImages = async () => {
       try {
-        pendingUrlsRef.current = await fetchPhotoUrls();
+        const { urls, dates } = await fetchPhotos();
+        pendingUrlsRef.current = urls;
+        setCaptureDates(dates);
       } catch (err) {
         // Keep showing the current list; its URLs are still valid for a while.
         console.error('Failed to refresh photos:', err);
@@ -190,6 +218,7 @@ export default function Slideshow() {
             priority={currentImageIndex === 0}
             unoptimized={currentImageUrl.startsWith('http')}
           />
+          <CaptureDate takenAt={captureDates[photoKey(currentImageUrl)]} />
         </div>
       )}
 
@@ -207,6 +236,7 @@ export default function Slideshow() {
             sizes="100vh"
             unoptimized={nextImageUrl.startsWith('http')}
           />
+          <CaptureDate takenAt={captureDates[photoKey(nextImageUrl)]} />
         </div>
       )}
     </div>
